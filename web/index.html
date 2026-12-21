@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>团队任务 · AI 研发组</title><link rel="stylesheet" href="/style.css"></head>
+<body>
+<section id="login" hidden><div class="welcome"><div class="intro">
+<div class="brand"><i class="mark"></i> AI 研发组</div><h1>共享任务工作台</h1>
+<p>跟进开发、评审与交付，查阅团队成果。</p>
+<div class="illustration"><svg viewBox="0 0 330 130" aria-hidden="true"><g stroke="currentColor" stroke-width="2" fill="none"><path d="M20 20v90M20 43c0 45 100 10 100 50v17M120 74V53q0-22 22-22h165M119 90h190"/><circle cx="20" cy="19" r="7"/><circle cx="20" cy="110" r="7"/><circle cx="120" cy="110" r="7"/><circle cx="310" cy="31" r="7"/><circle cx="310" cy="90" r="7"/></g></svg></div></div>
+<form id="loginForm"><h2>进入工作台</h2><p>请使用管理员单独发给你的网页成员码。</p>
+<label>成员码<input required type="password" id="code" autocomplete="off" placeholder="粘贴个人成员码"></label>
+<button class="primary">进入团队看板</button><small id="failure" role="alert"></small></form></div></section>
+<div id="shell" hidden>
+<header><div class="wrap head"><div class="brand"><i class="mark"></i> AI 研发组</div>
+<nav><button data-nav="mine">我的工作</button><button data-nav="team">团队看板</button><button data-nav="report">产出周报</button></nav>
+<div class="account"><small id="sync">同步中</small><span id="user"></span><button id="logout" title="退出登录">退出</button></div></div></header>
+<main class="wrap">
+<div class="heading"><div><div id="date"></div><h1 id="title"></h1></div><div class="actions">
+<label class="search"><svg width="17" height="17" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="8.5" cy="8.5" r="6"/><path d="m13 13 5 5"/></svg>
+<input type="search" id="search" placeholder="搜索需求、进展或产出" aria-label="搜索"></label>
+<button class="primary" id="create">＋ 录入需求</button></div></div>
+<div id="filters"></div><section id="view"></section>
+<footer>AI 研发组　·　共享任务工作台　<span id="demo"></span></footer>
+</main></div>
+<dialog id="drawer"></dialog><div role="status" id="toast" hidden></div>
+<script src="/app.js" type="module"></script></body></html>

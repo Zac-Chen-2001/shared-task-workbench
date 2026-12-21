@@ -1,0 +1,5 @@
+- id: credentials
+  config:
+    path: !!js process.env.VERIFY_AUTH
+- id: llm-deepseek
+  disabled: false

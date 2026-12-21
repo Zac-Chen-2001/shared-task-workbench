@@ -1,0 +1,22 @@
+[Unit]
+Description=AI team workbench
+After=network.target
+
+[Service]
+Type=simple
+User=teamboard
+Group=teamboard
+WorkingDirectory=/opt/team-board
+Environment=BOARD_CONFIG=/etc/team-board/config.json
+ExecStart=/usr/bin/node /opt/team-board/server.mjs
+Restart=on-failure
+RestartSec=3
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/team-board
+
+[Install]
+WantedBy=multi-user.target

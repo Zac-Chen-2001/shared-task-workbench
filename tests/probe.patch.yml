@@ -1,0 +1,3 @@
+- insert:
+    - id: team-probe
+      name: './probe.mjs'

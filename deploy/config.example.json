@@ -1,0 +1,6 @@
+{
+  "origin": "https://tasks.example.org",
+  "dir": "/var/lib/team-board",
+  "port": 4317,
+  "parents": ["http://127.0.0.1:4318", "http://127.0.0.1:3080"]
+}

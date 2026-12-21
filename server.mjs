@@ -1,0 +1,95 @@
+import {createServer} from 'node:http'
+import {readFileSync,existsSync} from 'node:fs'
+import {join,resolve} from 'node:path'
+import {pathToFileURL} from 'node:url'
+import {Board,check,day} from './store.mjs'
+import {digest,secret,provision,readJSON,demoTeam} from './accounts.mjs'
+import {demoDir,root} from './paths.mjs'
+import {seed} from './seed.mjs'
+
+const assets = new Map([['/',['index.html','text/html']],['/app.js',['app.js','text/javascript']],['/style.css',['style.css','text/css']]])
+async function body(req) {
+  check(req.headers['content-type']?.split(';')[0]==='application/json','需要 JSON',415)
+  let size=0
+  const bytes=[]
+  for await (const chunk of req){size+=chunk.length;check(size<=24000,'请求过大',413);bytes.push(chunk)}
+  let data
+  try{data=JSON.parse(Buffer.concat(bytes).toString())}catch{check(false,'JSON 格式错误')}
+  check(data && typeof data==='object' && !Array.isArray(data))
+  return data
+}
+export function service({dir=demoDir,demo=true,port=4317,origin='http://127.0.0.1:'+port,
+  parents=[4318,4319,4320,4321,3080].map(n=>'http://127.0.0.1:'+n)}={}) {
+  const ids=join(dir,'identities.json')
+  const dbFile=join(dir,'tasks.sqlite')
+  if(demo && !existsSync(ids) && !existsSync(dbFile))provision(dir,origin,demoTeam)
+  check(demo ? origin==='http://127.0.0.1:'+port : new URL(origin).protocol==='https:','请检查服务地址')
+  check(new URL(origin).origin===origin && parents.every(p=>new URL(p).origin===p && (p.startsWith('https:')||p.startsWith('http://127.0.0.1:'))),'请使用明确的访问来源')
+  const identities=readJSON(ids)
+  const board=new Board(dbFile,identities)
+  if(demo && !board.db.prepare('SELECT 1 FROM tasks LIMIT 1').get())seed(board)
+  const sessions=new Map()
+  const epoch=secret().slice(0,10)
+  const server=createServer(async(req,res)=>{
+    res.setHeader('Cache-Control','no-store')
+    res.setHeader('X-Content-Type-Options','nosniff')
+    res.setHeader('Content-Security-Policy',"default-src 'self'; base-uri 'none'; object-src 'none'; form-action 'self'; frame-ancestors 'self' "+parents.join(' '))
+    res.setHeader('Referrer-Policy','no-referrer')
+    const send=(data,status=200)=>{res.writeHead(status,{'Content-Type':'application/json; charset=utf-8'});res.end(JSON.stringify(data))}
+    try {
+      check(req.headers.host===new URL(origin).host,'不接受该地址',403)
+      check(!req.headers.origin || req.headers.origin===origin,'跨站请求已拒绝',403)
+      const path=req.url.split('?')[0]
+      if(path==='/favicon.ico'){res.writeHead(204);res.end();return}
+      if(req.method==='GET' && assets.has(path)){
+        const [file,mime]=assets.get(path)
+        const bytes=readFileSync(join(root,'web',file))
+        res.writeHead(200,{'Content-Type':mime+'; charset=utf-8'});res.end(bytes);return
+      }
+      if(req.method==='GET' && path==='/healthz')return send({ok:!!board.db.prepare('SELECT count(*) FROM tasks').get()})
+      const auth=req.headers.authorization
+      check(auth?.startsWith('Bearer '),'需要登录',401)
+      const key=digest(auth.slice(7))
+      if(req.method==='POST' && path==='/api/session'){
+        await body(req)
+        const who=identities.find(i=>i.web===key)
+        check(who,'成员码无效',401)
+        for(const [k,s] of sessions)if(s.until<=Date.now())sessions.delete(k)
+        const token=secret()
+        sessions.set(digest(token),{id:who.id,until:Date.now()+8*3600000})
+        return send({token})
+      }
+      if(req.method==='POST' && path.startsWith('/agent/')){
+        const who=identities.find(i=>i.agent===key)
+        check(who,'Agent 凭据无效',401)
+        return send(board.agent(who,path.slice(7),await body(req)))
+      }
+      const session=sessions.get(key)
+      check(session && session.until>Date.now(),'登录已过期，请重新进入',401)
+      const m=identities.find(i=>i.id===session.id)
+      if(req.method==='GET' && path==='/api/board'){
+        const etag='"'+[epoch,day(),board.revision,m.id].join('-')+'"'
+        if(req.headers['if-none-match']===etag){res.writeHead(304);res.end();return}
+        res.setHeader('ETag',etag)
+        return send({...board.snapshot(m),demo,parents})
+      }
+      if(req.method==='POST' && path==='/api/logout'){sessions.delete(key);return send({ok:true})}
+      if(req.method==='POST' && path==='/api/change'){
+        const d=await body(req)
+        return send(board.transact(()=>board.update(m,d)))
+      }
+      send({error:'未知操作'},404)
+    } catch(e) {
+      if(!e.status)console.error('服务错误',e.code || e.name)
+      send({error:e.status ? e.message : '服务异常，请稍后重试'},e.status || 500)
+    }
+  })
+  server.on('close',()=>board.db.close())
+  return {server,board,port,origin}
+}
+if(process.argv[1] && import.meta.url===pathToFileURL(resolve(process.argv[1])).href) {
+  const env=process.env
+  const config=env.BOARD_CONFIG?{...readJSON(env.BOARD_CONFIG),demo:false}:{}
+  const {server,port,origin}=service(config)
+  server.listen(port,'127.0.0.1',()=>console.log('团队任务 '+origin+(config.demo===false?'':' · 本机模拟数据，个人配置在 runtime/demo-dev/members')))
+}
