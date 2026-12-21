@@ -1,10 +1,14 @@
-# 共享任务工作台 · 0.2.1
+# 共享任务工作台 · 0.2.2
 
 给 3–4 人 AI 研发组使用的 DeepSeek Harness Web 原生插件。平时在对话里查任务、派活、同步进度和交付。左栏「团队任务」默认显示本人工作；全组和管理者可直接查看共享看板与周报。
+
+**到公司先看 [无域名试用清单](docs/公司试用.md)。** 一台 Linux 主机可以用 SSH 转发或指定内网 IP 的 HTTP 模拟试用。明文模式限批准的测试网与虚构数据。每台成员电脑只需一个插件和本人的配置文件。
 
 ![新版 Harness Web 中的 AI 研发组团队看板](docs/Web团队看板.png)
 
 ## 本机试用
+
+可在根目录运行 `node scripts/check.mjs` 检查本机环境。未准备好 Harness 时，双击 **只试网页.cmd** 或运行 `node scripts/trial.mjs --board-only`，即可先试多身份看板。需要切换模式时先停止上次试用。完整模式准备失败时会尽量保留独立网页。
 
 本机使用已构建的上游源码和 Node 26.13.1。工作台服务只用 Node 内置模块和 SQLite。插件由官方 CLI 通过 pnpm 离线安装到隔离配置。默认在本项目同级 `deepseekharness/deepseek-harness` 寻找源码。其他机器请先设置 `HARNESS_SOURCE`。本机 Windows 的 .NET 10 在源码目录上两级的 dotnet10 下，试用脚本会识别；其他路径可设置 `BOARD_DOTNET_ROOT`。
 
@@ -17,12 +21,12 @@
 
 ## 每人一次接入自己的 Web
 
-一人一套 Harness Host。不要共享同一 Host 的登录链接。公司内网先按 [单机部署说明](deploy/README.md) 启动服务。每名成员收到一个仅供本人使用的 `<id>.local.json`，其中包含服务 origin 和分用途凭据。保存在本人私有目录，限制该操作系统账号访问。**无需配置 MCP**。独立看板只读用户可以跳过插件安装。
+一人一套 Harness Host。不要共享同一 Host 的登录链接。公司内网先按 [无域名试用清单](docs/公司试用.md) 或 [正式部署说明](deploy/README.md) 启动服务。每名成员收到一个仅供本人使用的 `<id>.local.json`，其中包含服务 origin 和分用途凭据。保存在本人私有目录，限制该操作系统账号访问。**无需配置 MCP**。独立看板只读用户可以跳过插件安装。
 
 下面使用 PowerShell，当前目录为本项目根目录。使用自己的源码 checkout 和既有 Web profile 会实际安装组合包。首次安装前留存 profile，以下命令只在你要启用插件时运行。本轮仅在隔离 profile 中执行过安装。
 
 ```powershell
-$src = (Resolve-Path ..\deepseekharness\deepseek-harness).Path
+$src = if ($env:HARNESS_SOURCE) { $env:HARNESS_SOURCE } else { (Resolve-Path ..\deepseekharness\deepseek-harness).Path }
 $bin = Join-Path $src 'apps\cli\lib\bin.js'
 $plugin = (Resolve-Path .\harness-plugin).Path
 node $bin plugin --profile web add "link:$plugin" --offline
@@ -31,8 +35,11 @@ node $bin plugin --profile web add "link:$plugin" --offline
 把个人配置文件命名为 `team-board.local.json`，放在该 Host 的 DSH_HOME（默认用户主目录的 .dsh）根目录。也可只在启动进程环境设置 `TEAM_BOARD_CONFIG` 指向该文件。已有同名文件时先备份。此配置无需写入 Harness 的模型凭据库。保持插件目录不移动。按原来的方式运行 Web。若本机默认 dotnet 只识别 .NET 9，先为本次终端指定 .NET 10，再启动。
 
 ```powershell
-$env:DOTNET_ROOT = (Resolve-Path (Join-Path $src '..\..\dotnet10')).Path
-$env:Path = "$env:DOTNET_ROOT;$env:Path"
+$dotnet = Join-Path $src '..\..\dotnet10'
+if (Test-Path (Join-Path $dotnet 'dotnet.exe')) {
+  $env:DOTNET_ROOT = (Resolve-Path $dotnet).Path
+  $env:Path = "$env:DOTNET_ROOT;$env:Path"
+}
 node $bin web --host 127.0.0.1 --port 3080
 ```
 
@@ -46,7 +53,7 @@ node $bin web --host 127.0.0.1 --port 3080
 - “给 #11 提交代码评审意见，附这个 PR 链接。” 或 “记录交付，固定 200 条问答错误引用从 18 降到 5，附回归报告，等待人工验收。”
 - “汇总本周全组产出，按需求去重，保留每位贡献者、证据和当前验证状态。”
 
-默认写入会显示变更内容并请求确认。选择仅留草稿或没有可用的审批入口时，回到「我的工作」处理。负责人可在任务详情单独开启常规进度直发，仅允许短文本的进行中更新，其他变更仍要确认。授权仅限当前任务从待开始或进行中更新到进行中，最多 180 字。转派或交付自动撤销。阻塞求助、附链接、提交交付等仍需本人确认共享。
+默认写入会显示操作人、需求和关键变更。在对话卡选择「确认共享」或「仅留草稿」后还要点击「提交」。选择仅留草稿或没有可用的审批入口时，回到「我的工作」处理。负责人可在任务详情单独开启常规进度直发，仅允许短文本的进行中更新，其他变更仍要确认。授权仅限当前任务从待开始或进行中更新到进行中，最多 180 字。转派或交付自动撤销。阻塞求助、附链接、提交交付等仍需本人确认共享。
 
 **交付后还需人工验收。** 在「已交付」中打开卡片，负责人或组长本人点击「人工验收」，填写依据并选「验收通过」才算完成。也可以填写退回原因，任务回到进行中，保留原交付，重新提交后需重新验收。Agent、其他同事和只读账号无验收权。合并、上线另记，周报分别列出交付数与已验收数。模拟数据的 #2 已合并但待验收，#1 已验收。
 
@@ -57,6 +64,8 @@ node $bin web --host 127.0.0.1 --port 3080
 - [产品范围和主验收用例](docs/需求与验收.md) · [工程决策、Flash 证据及边界](docs/工程与验证.md) · [Linux 内网部署与备份](deploy/README.md)
 - `node --test tests/board.test.mjs` 验证权限、并发和持久化。使用 4337 回环端口。
 - `node tests/verify.mjs` 通过官方 CLI 在隔离目录安装本插件并启动构建版 Web，使用 4347、4348，需本机 Python Playwright 和 Chromium。用测试应答器模拟对话审批，不调用模型。
+- `node tests/verify.mjs --chat` 在隔离环境使用固定的本地回复，走真实 Web 聊天输入框和审批卡，检查批准与仅留草稿。不消耗模型额度。
+- `node tests/verify.mjs --https` 使用本机临时 TLS 代理测试 HTTPS 和来源限制，需要 OpenSSL，路径可用 OPENSSL 指定。
 - `python tests/capture.py` 检查当前试用入口和截图。要求全新演示数据。带真实模型的测试单独显式开关，详见工程记录，日常回归无需运行。
 
 卸载组合包可执行 `node $bin plugin --profile web remove @local/dsh-team-board` 并重启 Web。未连接真实公司环境，未适配桌面版与 Hermes。

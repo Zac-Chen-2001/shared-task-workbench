@@ -1,3 +1,4 @@
+import {focusLabels,inFocus} from './web/focus.js'
 import { DatabaseSync } from 'node:sqlite'
 
 export function check(ok, message='请求无效', status=400) {
@@ -9,6 +10,7 @@ function str(value, max=600, required=false) {
   const s = (value ?? '').trim()
   check(!required || s,'必填项不能为空')
   check(s.length<=max && !/[\u0000-\u0008\u000b-\u001f]/.test(s),'内容过长或含控制字符')
+  check(!/(?:-----BEGIN [A-Z ]*PRIVATE KEY|Bearer\s+\S+|(?:密码|口令|password|api[_-]?key|secret|token)\s*[=:：]|(?:sk-|ghp_|github_pat_)[\w-]{10,}|[\u202a-\u202e\u2066-\u2069])/i.test(s),'疑似含凭据或不可见控制字符，请先脱敏')
   return s
 }
 function choice(v,options) { check(options.includes(v),'选项不正确'); return v }
@@ -205,14 +207,14 @@ export class Board {
         if(k==='id'||k==='version')check(Number.isSafeInteger(v))
         else {
           check(typeof v==='string','请使用文本参数')
-          check(!/(?:-----BEGIN [A-Z ]*PRIVATE KEY|Bearer\s+\S+|(?:密码|口令|password|api[_-]?key|secret|token)\s*[=:：]|(?:sk-|ghp_|github_pat_)[\w-]{10,}|[\u202a-\u202e\u2066-\u2069])/i.test(v),'疑似含凭据或不可见控制字符，请先脱敏')
+          str(v,1500)
         }
       }
       const t=action==='create'?null:this.read(d.id)
       const id=t?.id||0
       if(t && t.owner===m.id && t.allowed && action==='progress' && d.status==='doing' &&
          ['todo','doing'].includes(t.status) && !Object.keys(d).some(k=>!['id','version','action','status','note'].includes(k)) &&
-         typeof d.note==='string' && d.note.length<=180 && !/[:/\\@\n]/.test(d.note)){
+         typeof d.note==='string' && d.note.length<=180 && !/[:/\\@\n]|[a-z0-9-]+\.[a-z]{2,}\b/i.test(d.note)){
         const saved=this.update({...m,via:'Agent · 已授权'},d)
         return {published:true,id:saved.id,version:saved.version}
       }
@@ -222,7 +224,8 @@ export class Board {
       this.update(m,d)
       this.db.exec('ROLLBACK TO preview; RELEASE preview')
       const title=t?.title||d.title
-      const preview={id,version:t?.version||0,title,action:titles[action],change:d,at:Date.now()}
+      const preview={id,version:t?.version||0,title,action:titles[action],change:d,at:Date.now(),by:m.name,
+        ownerName:this.name(d.owner),helperName:d.helper?this.name(d.helper):''}
       const draft=Number(this.db.prepare('INSERT INTO drafts(member,task,body) VALUES(?,?,?)').run(m.id,id,JSON.stringify(preview)).lastInsertRowid)
       return {pending:true,draft,preview}
     })
@@ -242,12 +245,22 @@ export class Board {
     if(tool==='workbench_detail')return {...base,task:this.visible(this.read(d.id),m)}
     check(['workbench_search','workbench_mine'].includes(tool),'未知工具',404)
     const q=str(d.q,80).toLowerCase()
+    const matches=t=>{
+      if(!q)return true
+      if(/^#\d+$/.test(q))return t.id===Number(q.slice(1))
+      return [t.id,t.title,t.source,t.description,t.impact,t.note,t.acceptance,t.release,this.name(t.owner),
+        t.helper&&this.name(t.helper),...t.history.map(h=>h.note),...t.outputs.flatMap(o=>[this.name(o.by),...Object.values(o)])]
+        .join(' ').toLowerCase().includes(q)
+    }
     if(d.status)choice(d.status,states)
-    const tasks=this.all(m).filter(t=>(!d.status||d.status===t.status) && (!q||JSON.stringify(t).toLowerCase().includes(q))).filter(t=> tool==='workbench_mine' ?
+    if(d.focus)choice(d.focus,Object.keys(focusLabels))
+    const scope=this.all(m).filter(t=>(!d.status||d.status===t.status) && matches(t)).filter(t=> tool==='workbench_mine' ?
       (d.status||!t.completed) && (t.owner===m.id || (t.helper===m.id && !t.helped)) :
       (!d.member || t.owner===d.member))
+    const counts=Object.fromEntries(Object.keys(focusLabels).map(k=>[k,scope.filter(t=>inFocus(k,t,base.today)).length]))
+    const tasks=scope.filter(t=>inFocus(d.focus,t,base.today))
     const offset=d.offset??0
     check(Number.isSafeInteger(offset)&&offset>=0)
-    return {...base,total:tasks.length,offset,tasks:tasks.slice(offset,offset+40).map(({history,outputs,...task})=>({...task,outputs:outputs.slice(0,3)}))}
+    return {...base,counts,total:tasks.length,offset,tasks:tasks.slice(offset,offset+40).map(({history,outputs,...task})=>({...task,outputs:outputs.slice(0,3)}))}
   }
 }

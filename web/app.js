@@ -1,5 +1,8 @@
+import {focusLabels,inFocus} from './focus.js'
 const $=s=>document.querySelector(s)
 const esc=v=>String(v??'').replace(/[&<>"']/g,s=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[s]))
+const unencrypted=location.protocol==='http:'&&location.hostname!=='127.0.0.1'
+if(unencrypted)$('#loginForm p').textContent='HTTP 明文试用，仅输入模拟身份的试用码，请勿输入正式凭据。'
 const embedded=parent!==window && new URLSearchParams(location.search).has('embedded')
 const labels={todo:'待开始',doing:'进行中',blocked:'阻塞中',done:'已交付'}
 const names={mine:'我的工作',team:'团队看板',report:'产出周报'}
@@ -9,7 +12,7 @@ const date=s=>s?s.slice(5).replace('-','/'):'未排期'
 const set=(id,value)=>$(id).innerHTML=value
 const tokenKey='board.session'
 const modal=$('#drawer')
-let state,me,v=embedded?'mine':'team',filter='',q='',start='',end='',urgent=false,token='',tag='',seq=0,timer,selected
+let state,me,v=embedded?'mine':'team',filter='',q='',start='',end='',urgent=false,focusKey='',token='',tag='',seq=0,timer,selected
 const person=id=>state.members.find(m=>m.id===id)
 const memberName=id=>esc(person(id)?.name||'待分配')
 const people=()=>state.members.filter(m=>m.role!=='viewer')
@@ -24,9 +27,16 @@ const identity=id=>`<span class="identity">${avatar(id)}${memberName(id)}</span>
 const tagHtml=(s,c='')=>`<span class="tag ${c}">${esc(s)}</span>`
 const empty=s=>`<div class="empty">${esc(s)}</div>`
 const button=(key,title,cls='secondary')=>`<button type="button" data-act="${key}" class="${cls}">${title}</button>`
-const match=t=>!q || [t.id,t.title,t.source,t.description,t.impact,t.note,...t.history.map(e=>e.note),...t.outputs.flatMap(Object.values)].join(' ').toLowerCase().includes(q.toLowerCase())
+const matchesId=id=>/^#\d+$/.test(q) && Number(q.slice(1))===id
+const match=t=>!q || (/^#\d+$/.test(q)?matchesId(t.id):[t.id,t.title,t.source,t.description,t.impact,t.note,t.acceptance,t.release,person(t.owner)?.name,person(t.helper)?.name,
+  ...t.history.map(e=>e.note),...t.outputs.flatMap(o=>[person(o.by)?.name,...Object.values(o)])].join(' ').toLowerCase().includes(q.toLowerCase()))
+const focusFilters=[['','全部'],...Object.entries(focusLabels)]
+function resetFilters(){
+  filter=focusKey=q=$('#search').value=''
+  urgent=false
+}
 const statusTag=s=>tagHtml(labels[s],{doing:'blue',blocked:'warm',done:'good'}[s])
-const allDrafts=()=>state.drafts.filter(d=>!q||d.title.includes(q))
+const allDrafts=()=>state.drafts.filter(d=>!q||matchesId(d.id)||d.title.toLowerCase().includes(q.toLowerCase()))
 const preview=d=>{
   const keys={title:'标题',owner:'负责人',source:'模块',priority:'优先级',description:'目标',due:'计划',impact:'排期影响',status:'状态',note:'内容',link:'链接',helper:'协助人',conditions:'测试条件',before:'改前',after:'改后'}
   return '<div class="box green"><strong>Agent 草稿 · '+esc(d.action)+' · 仅自己可见</strong>'+
@@ -49,10 +59,13 @@ async function api(path,payload,key=token,etag=''){
   return {data,etag:res.headers.get('ETag')}
 }
 function loginScreen(message=''){
-  seq++;token='';tag='';state=null;me=null
+  seq++;token='';tag='';state=null;me=null;selected=null
+  resetFilters()
+  v=embedded?'mine':'team'
+  for(const selector of ['#user','#view','#filters','#drawer'])set(selector,'')
   if(!embedded)sessionStorage.removeItem(tokenKey)
   modal.close();$('#login').hidden=false;$('#shell').hidden=true
-  $('#failure').textContent=message
+  if($('#failure'))$('#failure').textContent=message
   if(embedded)$('#loginForm').innerHTML='<h2>需要重新连接</h2><p>请切换到其他面板，再点「团队任务」。</p>'
 }
 async function refresh(force=false){
@@ -64,18 +77,22 @@ async function refresh(force=false){
     $('#sync').textContent='已同步';$('#sync').className=''
     if(!r)return
     const first=!state
+    const oldDraft=selected&&state?currentDraft(selected.id)?.draft:null
     state=r.data;tag=r.etag;me=person(state.me)
     if(first){
       $('#login').hidden=true;$('#shell').hidden=false;$('#logout').hidden=embedded
       if(!embedded)sessionStorage.setItem(tokenKey,token)
       set('#user',identity(me.id))
-      $('#demo').textContent=state.demo?'本机模拟数据':''
+      $('#demo').textContent=state.demo?'本机模拟数据':state.pilot?'模拟团队试用':''
       $('[data-nav=mine]').hidden=!available()
       if(!available())v='team'
       setWeek()
     }
     render()
-    if(modal.open && selected && task(selected.id)?.version!==selected.version)$('#problem').textContent='这项任务刚有更新。请关闭后重新打开，再提交。'
+    if(modal.open && selected && (task(selected.id)?.version!==selected.version||currentDraft(selected.id)?.draft!==oldDraft)){
+      if($('#edit'))$('#problem').textContent='这项任务刚有更新。请保留你的输入，重新打开并核对后提交。'
+      else set('#problem','有新进展。'+button('back','查看最新内容','soft'))
+    }
   } catch(e){
     if(request!==seq)return
     if(e.status===401 || !state)loginScreen(e.message)
@@ -90,13 +107,13 @@ function setWeek(last=false){
 function card(t){
   const delivered=t.status==='done'
   return `<button class="card" data-open="${t.id}">
-   <div class="card-top"><span><span class="num">#${t.id}</span>　${esc(t.source||'组内需求')}</span>
+   <div class="card-top"><span><span class="num">#${t.id}</span>　${esc(t.source||'组内需求')}${focusKey?' · '+labels[t.status]:''}</span>
    ${t.priority==='urgent'&&!delivered?tagHtml('加急','urgent'):t.priority==='low'?tagHtml('低优先级'):''}</div>
    <h3>${esc(t.title)}</h3><p>${esc(t.note||t.description||'等待补充需求信息')}</p>
    ${t.helper?`<div class="subnote">${tagHtml(t.helped?'已协助 · 可接续':'等待 '+person(t.helper).name+' 协助',t.helped?'good':'warm')}</div>`:''}
    ${t.acceptance==='已退回'?'<div class="subnote">'+tagHtml('验收退回','urgent')+'</div>':''}
    ${delivered?`<div class="subnote">${tagHtml(t.acceptance,t.completed?'good':'warm')}${t.release?tagHtml(t.release):''}${tagHtml(t.outputs.length+' 份产出')}</div>`:''}
-   <div class="card-bottom">${identity(t.owner)}
+   <div class="card-bottom" title="最近更新 ${stamp(t.updated)} · ${memberName(t.history[0].by)} · ${esc(t.history[0].via)}">${identity(t.owner)}
    ${delivered?`<span>${date(day(t.outputs[0].at))} 交付</span>`:`<span class="${t.due===state.today?'today':t.due&&t.due<state.today?'late':''}">${!t.due?'未排期':t.due===state.today?'今天到期':date(t.due)+(t.due<state.today?' 已逾期':' 到期')}</span>`}</div>
   </button>`
 }
@@ -107,9 +124,14 @@ function filters(){
    ${!report?`<button class="person end ${urgent?'active':''}" data-act="urgent">${urgent?'✓ ':''}只看加急</button>`:''}</div>`
 }
 function board(){
-  const list=tasks().filter(t=>(!filter || filter===(t.owner||'none')) && (!urgent || t.priority==='urgent') && match(t))
-  return `<div class="board">${Object.entries(labels).map(([s,label])=>{
-    const group=list.filter(t=>t.status===s)
+  const scope=tasks().filter(t=>(!filter || filter===(t.owner||'none')) && (!urgent || t.priority==='urgent') && match(t))
+  const list=scope.filter(t=>inFocus(focusKey,t,state.today))
+  const switches=focusFilters.map(([key,label])=>`<button data-focus="${key}" aria-pressed="${focusKey===key}">${label}<b>${scope.filter(t=>inFocus(key,t,state.today)).length}</b></button>`).join('')
+  const toolbar=`<div class="focus">${switches}${filter||urgent||focusKey||q?button('reset','清除筛选','reset'):''}</div>`
+  if(!list.length && tasks().length)return toolbar+empty('没有符合这些条件的需求')
+  if(focusKey)return toolbar+'<div class="focused">'+list.map(card).join('')+'</div>'
+  return toolbar+`<div class="board">${Object.entries(labels).map(([s,label])=>{
+    const group=list.filter(t=>t.status===s).sort((a,b)=>Number(a.completed)-Number(b.completed)||Number(b.priority==='urgent')-Number(a.priority==='urgent'))
     return `<div class="col ${s}"><div class="rail"><i class="state"></i>${label}<span>${group.length}</span>${s==='done'?'<small>已验收 '+group.filter(t=>t.completed).length+'</small>':''}${s==='todo'&&available()?'<button data-act="create" aria-label="新增待办">＋</button>':''}</div>
      ${group.map(card).join('')||empty('暂无'+label+'任务')}</div>`
   }).join('')}</div>`
@@ -122,11 +144,15 @@ function mine(){
   const own=list.filter(pending).sort((a,b)=>Number(b.helped)-Number(a.helped) || Number(b.priority==='urgent')-Number(a.priority==='urgent') || (a.due||'z').localeCompare(b.due||'z'))
   const requests=list.filter(assists)
   const drafts=allDrafts()
+  const reviews=list.filter(t=>t.status==='done'&&!t.completed&&(t.owner===me.id||me.role==='lead'))
+  const when=t=>t.due===state.today?'今天到期':t.due&&t.due<state.today?date(t.due)+' 已逾期':date(t.due)
+  const next=t=>t.helped?'可接续':t.status==='blocked'?'等'+person(t.helper).name:t.acceptance==='已退回'?'待修改':''
   return `<div class="mine-grid"><section class="panel"><div class="spread"><h3>今天先推进</h3><small>负责中 ${own.length} 项</small></div>
-  ${own.map(t=>row(t,(t.due===state.today?'今天到期':date(t.due))+' · '+(t.note||t.description),t.helped?tagHtml('可接续','good'):null)).join('')||empty('暂无待推进任务')}
-  <h3>已交付</h3>${list.filter(t=>t.status==='done'&&t.owner===me.id).map(t=>row(t,t.note,tagHtml(t.acceptance))).join('')||empty('还没有已交付任务')}</section>
+  ${own.map(t=>row(t,when(t)+' · '+(t.note||t.description),next(t)?tagHtml(next(t),t.helped?'good':'warm'):null)).join('')||empty('暂无待推进任务')}
+  <h3>已验收</h3>${list.filter(t=>t.completed&&t.owner===me.id).slice(0,5).map(t=>row(t,t.note,tagHtml(t.acceptance,'good'))).join('')||empty('暂无已验收需求')}</section>
   <section class="panel"><h3>待我确认 · ${drafts.length}</h3>${drafts.map(d=>row(d,d.action+' · '+(d.change.note||'待核对'),tagHtml('草稿','blue'))).join('')||empty('暂无 Agent 草稿')}
   <br><h3>需要我协助 · ${requests.length}</h3>${requests.map(t=>row(t,person(t.owner).name+' · '+t.note,tagHtml('待协助','warm'))).join('')||empty('暂无协助请求')}
+  <br><h3>${me.role==='lead'?'全组待验收':'待我验收'} · ${reviews.length}</h3>${reviews.map(t=>row(t,person(t.owner).name+' · '+t.note,tagHtml('待验收','warm'))).join('')||empty('暂无待验收交付')}
   <br><div class="box">在 Harness 对话中录入需求、认领、请同事评审或提交回归结果。默认逐次确认，可在任务详情委托常规进度。</div></section></div>`
 }
 function contributions(){
@@ -157,7 +183,7 @@ function render(){
   $('#create').hidden=!available()||v==='report'
   document.querySelectorAll('[data-nav]').forEach(b=>b.classList.toggle('active',b.dataset.nav===v))
   $('#title').textContent=names[v]
-  $('#date').textContent=state.today.replaceAll('-',' / ')+'　星期'+'日一二三四五六'[new Date(state.today).getUTCDay()]+(state.demo?'　·　模拟团队':'')
+  $('#date').textContent=state.today.replaceAll('-',' / ')+'　星期'+'日一二三四五六'[new Date(state.today).getUTCDay()]+(unencrypted?'　·　HTTP 明文，仅限模拟数据':state.demo||state.pilot?'　·　模拟团队':'')
   set('#filters',filters())
   set('#view',({team:board,mine,report})[v]())
 }
@@ -239,11 +265,18 @@ async function change(data,stay=false){
   try {
     const r=await api('change',{...data,...(selected?{id:selected.id,version:selected.version}:{})})
     modal.close()
-    if(data.action==='create'){filter='';urgent=false;q='';$('#search').value=''}
+    if(data.action==='create'){resetFilters()}
     await refresh(true)
+    if(!state)return
     if(stay && task(r.data.id))detail(task(r.data.id))
+    if($('#sync').classList.contains('bad')){toast('已保存，正在重新连接看板');return}
     toast(data.action==='discard'?'草稿已丢弃':data.action==='authorize'?'授权已更新':'已保存，团队看板已更新')
-  }catch(e){$('#problem').textContent=e.message;$('#problem').scrollIntoView()}
+  }catch(e){
+    if($('#problem')){
+      $('#problem').textContent=e.status?e.message:'连接中断，请先核对看板，避免重复提交。'
+      $('#problem').scrollIntoView()
+    }
+  }
   finally{busy=false}
 }
 document.addEventListener('click',async e=>{
@@ -251,7 +284,8 @@ document.addEventListener('click',async e=>{
   if(!b || busy)return
   if(b.id==='logout'){try{await api('logout',{})}finally{loginScreen()}return}
   if(b.id==='create'||b.dataset.act==='create'){edit('create',null);return}
-  if(b.dataset.nav){v=b.dataset.nav;filter='';urgent=false;$('#search').value=q='';render();return}
+  if(b.dataset.nav){v=b.dataset.nav;resetFilters();render();return}
+  if(b.dataset.focus!==undefined){focusKey=b.dataset.focus;render();return}
   if(b.dataset.filter!==undefined){filter=b.dataset.filter;render();return}
   if(b.dataset.open){
     if(b.dataset.open==='0'){const d=currentDraft(0);modal.dataset.draft=d.draft;sheet('录入需求',preview(d));return}
@@ -259,6 +293,7 @@ document.addEventListener('click',async e=>{
   }
   const a=b.dataset.act
   if(!a)return
+  if(a==='reset'){resetFilters();render();return}
   if(a==='urgent'){urgent=!urgent;render();return}
   if(a==='copy'){
     try{await navigator.clipboard.writeText(reportText());toast('已复制当前筛选范围的周报')}

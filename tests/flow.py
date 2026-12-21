@@ -4,6 +4,8 @@ from pathlib import Path
 from playwright.sync_api import sync_playwright, expect
 
 folder=Path(sys.argv[1])
+pin=folder/'peer.txt'
+origin='https://127.0.0.1:4349' if pin.exists() else 'http://127.0.0.1:4347'
 def wait_file(name,seconds=30):
     path=folder/name
     end=time.time()+seconds
@@ -25,16 +27,16 @@ def submit(page):
     expect(page.locator('dialog')).not_to_be_visible()
 def standalone(user):
     p=browser.new_page(locale='zh-CN',viewport={'width':1390,'height':950})
-    p.goto('http://127.0.0.1:4347/')
+    p.goto(origin+'/')
     p.locator('#code').fill(json.loads((folder/'members'/(user+'.local.json')).read_text(encoding='utf8'))['web'])
     click(p,'进入团队看板')
     expect(p.locator('#shell')).to_be_visible()
     return p
 with sync_playwright() as w:
-    browser=w.chromium.launch()
+    browser=w.chromium.launch(args=['--ignore-certificate-errors-spki-list='+pin.read_text()] if pin.exists() else [])
     expect.set_options(timeout=9000)
     p=browser.new_page(locale='zh-CN',viewport={'width':1490,'height':960})
-    p.route('**/*',lambda r:r.continue_() if r.request.url.startswith('http://127.0.0.1:') else r.abort())
+    p.route('**/*',lambda r:r.continue_() if r.request.url.startswith(('http://127.0.0.1:',origin+'/')) else r.abort())
     p.on('pageerror',lambda e:print('Browser error',re.sub(r'http\S+','URL',str(e))[:160]))
     address=re.search(r'http://127.0.0.1:4348/\S+',wait_file('web.log',65)).group(0)
     p.goto(address)
@@ -75,12 +77,14 @@ with sync_playwright() as w:
     lin.locator('.close').click()
     click(chen,'我的工作')
     expect(chen.locator('#view')).to_contain_text('需要我协助 · 1')
+    expect(viewer.locator('[data-focus=waiting] b')).to_have_text('1')
     detail(chen)
     click(chen,'提交协助')
     fill(chen,'note','提交代码评审意见')
     fill(chen,'link','https://example.org/samples')
     submit(chen)
     expect(lin.locator('#view')).to_contain_text('可接续')
+    expect(viewer.locator('[data-focus=resume] b')).to_have_text('1')
     detail(lin)
     click(lin,'更新进展')
     fill(lin,'note','已收到评审意见，开始回归')
@@ -89,6 +93,10 @@ with sync_playwright() as w:
     assert json.loads(wait_file('report-result.json'))['ok']
     expect(viewer.locator('.done')).to_contain_text('待验收')
     expect(zhou.locator('.done')).to_contain_text('待验收')
+    expect(lin.locator('#view')).to_contain_text('待我验收 · 1')
+    click(zhou,'我的工作')
+    expect(zhou.locator('#view')).to_contain_text('全组待验收 · 1')
+    click(zhou,'团队看板')
     detail(zhou)
     click(zhou,'记录合并或上线')
     select(zhou,'release','已合并')

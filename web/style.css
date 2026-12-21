@@ -125,3 +125,13 @@ form label>*{font-weight:400;font-size:14px}
 @media(max-width:950px){.board{grid-template-columns:repeat(2,minmax(0,1fr));row-gap:24px}.mine-grid{grid-template-columns:1fr}#sync{font-size:0;gap:0}.account #user{border:0;padding:0}.filters small:first-child{display:none}.person{padding:5px 8px}.wrap{padding:0 17px}.filters{gap:4px}}
 @media(max-width:730px){.head{flex-wrap:wrap;gap:0;padding-top:14px}.head nav{order:3;width:100%;height:48px;gap:25px}.heading{align-items:flex-start;flex-direction:column;margin:20px 0 14px}.actions{width:100%;flex-wrap:nowrap}.search{flex:1;min-width:0}.search input{width:100%}.filters{margin-bottom:15px}.person .avatar{display:none}.welcome{grid-template-columns:1fr}.illustration{display:none}.intro h1{margin-top:24px}h1{font-size:24px}.sheet,.sheet-head{padding:16px}.entry{flex-wrap:wrap;gap:8px}.panel{padding:14px}.entry .body{flex-basis:70%}.range input{max-width:43%}.spread{flex-wrap:wrap}#filters .end{margin-left:0}}
 @media(max-width:560px){.board{grid-template-columns:1fr}.card{padding:16px}.card-bottom{margin-top:10px;padding-top:9px}.card h3{margin-top:6px}.col{gap:9px}.sheet .duo{grid-template-columns:1fr}.account .identity{font-size:12px}.brand{font-size:15px}.person{padding:4px 7px}.filters{gap:2px}}
+.focus{display:flex;align-items:center;gap:4px;flex-wrap:wrap;border-block:1px solid var(--line);padding:9px 0;margin:-8px 0 16px}
+.focus button{display:inline-flex;align-items:center;gap:8px;font-size:13px;color:#4b6271;padding:6px 12px;border-radius:7px}
+.focus button:hover{background:#e9eef2}
+.focus button[aria-pressed=true]{background:#dcefeb;color:#05675c;font-weight:600}
+.focus b{font-size:14px;font-variant-numeric:tabular-nums}
+.focus [data-focus=late] b,.focus [data-focus=waiting] b{color:#ad511d}
+.focus .reset{margin-left:auto;color:var(--green)}
+.focused{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,265px),1fr));gap:16px;align-items:start}
+.focused .card{max-width:580px}
+@media(max-width:730px){.focus button{padding:4px 8px;font-size:12px}.focus{gap:3px}.focused{gap:10px}}

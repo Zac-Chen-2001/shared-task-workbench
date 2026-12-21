@@ -1,0 +1,7 @@
+- id: agent-default-model
+  config:
+    provider: offline-workbench
+    model: board-test
+- insert:
+    - id: workbench-chat-test
+      name: './chat.mjs'

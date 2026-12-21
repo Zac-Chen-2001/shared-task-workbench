@@ -15,11 +15,12 @@ window.__ModuleLoader__.load({
       useEffect(() => {
         const abort = new AbortController()
         fetch('./team-board/session', {method:'POST', headers:{'X-Board':'1'}, signal:abort.signal})
-          .then(r => r.ok ? r.json() : Promise.reject())
+          .then(r => r.json())
           .then(set).catch(() => { if (!abort.signal.aborted) set(false) })
         return () => abort.abort()
       }, [retry])
-      if (session === false) return h('div',{style:{padding:36}},'无法连接团队任务，请检查服务、成员配置和当前登录身份。 ',
+      if (session === false || (session && !session.token)) return h('div',{style:{padding:36}},
+        (session?.error || '无法连接团队任务，请检查当前登录身份。')+' 当前 Web 地址 '+location.origin+'　',
         h('button',{onClick:()=>{set(null);restart(retry+1)}},'重新连接'))
       if (!session) return h('div',{style:{padding:36}},'正在同步团队任务…')
       return h('iframe', {

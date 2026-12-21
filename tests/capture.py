@@ -1,5 +1,6 @@
 """Verify the local, simulated trial page. No live model requests."""
 from pathlib import Path
+import sys
 from playwright.sync_api import sync_playwright, expect
 
 base=Path('runtime').resolve()
@@ -16,6 +17,29 @@ with sync_playwright() as w:
     expect(boss.locator('#create')).not_to_be_visible()
     expect(boss.locator('.card')).to_have_count(11)
     boss.screenshot(path=base/'独立看板.png',full_page=True)
+    boss.locator('[data-focus=review]').click()
+    expect(boss.locator('.card')).to_have_count(2)
+    boss.locator('[data-filter=lin]').click()
+    expect(boss.locator('.card')).to_have_count(1)
+    boss.locator('[data-act=reset]').click()
+    boss.locator('[data-focus=waiting]').click()
+    expect(boss.locator('.card')).to_have_count(2)
+    boss.locator('[data-act=reset]').click()
+    boss.locator('#search').fill('#11')
+    expect(boss.locator('.card')).to_have_count(1)
+    expect(boss.locator('.card')).to_contain_text('修复知识库引用错位')
+    boss.locator('#search').fill('陈宁')
+    expect(boss.locator('.blocked')).to_contain_text('等待 陈宁 协助')
+    boss.locator('[data-act=reset]').click()
+    boss.set_viewport_size({'width':390,'height':844})
+    assert boss.evaluate('document.documentElement.scrollWidth<=innerWidth')
+    boss.locator('#logout').click()
+    expect(boss.locator('#view')).to_be_empty()
+    if '--board-only' in sys.argv:
+        expect(p.locator('a')).to_have_count(0)
+        print('PASS standalone login, focus filters, mobile, logout')
+        b.close()
+        sys.exit(0)
     with c.expect_page() as tab:
         p.locator('a').click()
     web=tab.value
@@ -28,6 +52,7 @@ with sync_playwright() as w:
     expect(frame.locator('#user')).to_contain_text('林川')
     web.wait_for_timeout(1500)
     if web.get_by_text('继续',exact=True).count():web.get_by_text('继续',exact=True).first.click()
+    expect(frame.locator('#view')).to_contain_text('待我验收 · 1')
     web.screenshot(path=base/'我的工作.png')
     frame.locator('[data-nav=team]').click()
     expect(frame.locator('.card')).to_have_count(11)

@@ -1,6 +1,6 @@
 {
   "name": "@local/dsh-team-board",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "description": "AI 研发组任务、贡献与原生 Agent 工具（Web）",
   "type": "module",
   "main": "index.js",
