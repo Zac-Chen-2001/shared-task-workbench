@@ -1,0 +1,12 @@
+{
+  "name": "@local/dsh-team-board",
+  "version": "0.1.0",
+  "description": "团队任务与产出看板（Web）",
+  "type": "module",
+  "main": "index.js",
+  "exports": { ".": "./index.js", "./client": "./client.js", "./package.json": "./package.json" },
+  "dsh": {
+    "bundle": { "patch": "./cordis.patch.yml" },
+    "client": { "platform": "web" }
+  }
+}
