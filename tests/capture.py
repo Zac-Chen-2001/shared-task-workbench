@@ -11,6 +11,16 @@ with sync_playwright() as w:
     p=c.new_page()
     p.goto((base/'试用入口.html').as_uri())
     with c.expect_page() as tab:
+        p.get_by_text('老板总览',exact=True).click()
+    dash=tab.value
+    expect(dash).to_have_url('http://127.0.0.1:4317/dashboard')
+    expect(dash.locator('#title')).to_have_text('团队总览')
+    expect(dash.locator('#user')).to_contain_text('管理视角')
+    dash.locator('[data-open="11"]').first.click()
+    expect(dash).to_have_url('http://127.0.0.1:4317/tasks/11')
+    expect(dash.locator('dialog')).to_contain_text('修复知识库引用错位')
+    dash.close()
+    with c.expect_page() as tab:
         p.get_by_text('管理视角',exact=True).click()
     boss=tab.value
     expect(boss.locator('#title')).to_have_text('团队看板')

@@ -195,6 +195,38 @@ test('HTTP 登录隔离、越权、并发冲突、304 和磁盘恢复',async t=>
   assert.equal(next.board.read(first.id).note,saved.note)
   next.board.db.close()
 })
+test('总览和任务链接只提供网页，身份、只读权限和草稿仍隔离',async t=>{
+  mkdirSync(join(root,'runtime'),{recursive:true})
+  const dir=mkdtempSync(join(root,'runtime/links-'))
+  const {server,origin,host,port}=service({dir,port:4338})
+  server.listen(port,host); await once(server,'listening')
+  t.after(()=>server.close())
+  const {web}=readJSON(join(dir,'members/viewer.local.json'))
+  const {agent}=readJSON(join(dir,'members/lin.local.json'))
+  const post=(path,key,body)=>fetch(origin+path,{method:'POST',headers:{Authorization:'Bearer '+key,'Content-Type':'application/json'},body:JSON.stringify(body)})
+  for(const path of ['/dashboard','/dashboard/','/tasks/11','/tasks/11/?source=chat','/mine','/report']){
+    const page=await fetch(origin+path)
+    assert.equal(page.status,200)
+    assert.equal(page.headers.get('referrer-policy'),'no-referrer')
+    const html=await page.text()
+    assert.ok(html.includes('id="login"')&&!html.includes('引用错位')&&!html.includes(web))
+  }
+  for(const path of ['/tasks/11/edit','/tasks/%2e%2e/identities.json','/api/board','/agent/workbench_search']){
+    assert.equal((await fetch(origin+path)).status,401)
+  }
+  const login=await post('/api/session',web,{rememberViewer:true})
+  assert.equal(login.headers.has('set-cookie'),false)
+  const {token}=await login.json()
+  const result=await (await post('/agent/workbench_search',agent,{q:'#11'})).json()
+  assert.equal(result.dashboardUrl,origin+'/dashboard')
+  assert.equal(result.tasks[0].taskUrl,origin+'/tasks/11')
+  const data={action:'progress',id:11,version:result.tasks[0].version,status:'doing',note:'暂未确认的私有草稿'}
+  assert.equal((await post('/api/change',token,data)).status,403)
+  const draft=await (await post('/agent/workbench_change',agent,data)).json()
+  assert.ok(draft.pending && !draft.taskUrl)
+  const snap=await fetch(origin+'/api/board',{headers:{Authorization:'Bearer '+token}})
+  assert.ok(!(await snap.text()).includes(data.note))
+})
 test('内网 HTTP 须主动开启并限制源地址，SSH 回环和 HTTPS 默认只监听本机',async t=>{
   // Synthetic values and in-memory requests only. No real network interface.
   const ip=n=>[10,255,255,n].join('.')

@@ -2,7 +2,7 @@
 // No text from a task is interpreted or used to decide what to run.
 import { createRequire } from 'node:module'
 import { join } from 'node:path'
-import { writeFileSync, existsSync } from 'node:fs'
+import { writeFileSync, existsSync, readFileSync } from 'node:fs'
 import assert from 'node:assert/strict'
 import { source } from '../paths.mjs'
 export const inject=['tools','llm']
@@ -33,8 +33,13 @@ export function apply(ctx) {
     const first=await detail()
     const claim=await call({id:1,version:first.version,action:'claim'})
     assert.ok(claim.published)
+    const origin=JSON.parse(readFileSync(join(dir,'members/lin.local.json'),'utf8')).origin
+    assert.equal(first.taskUrl,origin+'/tasks/1')
+    assert.equal(claim.taskUrl,first.taskUrl)
     const mine=await invoke('workbench_mine',{})
     assert.equal(mine.me,'lin')
+    assert.equal(mine.dashboardUrl,origin+'/dashboard')
+    assert.equal(mine.tasks[0].taskUrl,first.taskUrl)
     assert.ok(mine.tasks.some(t=>t.id===1))
     assert.equal((await invoke('workbench_search',{q:'知识库'})).total,1)
     const version=(await detail()).version
@@ -67,6 +72,7 @@ export function apply(ctx) {
     const totals=await report()
     assert.equal(totals.uniqueTasks,1)
     assert.equal(totals.total,2)
+    assert.ok(totals.outputs.every(o=>o.taskUrl===first.taskUrl))
     assert.equal(totals.delivered,1)
     assert.equal(totals.accepted,0)
     writeFileSync(join(dir,'report-result.json'),JSON.stringify({ok:true}))

@@ -8,7 +8,20 @@ import {demoDir,root} from './paths.mjs'
 import {seed} from './seed.mjs'
 import {binding} from './harness-plugin/transport.js'
 
-const assets = new Map([['/',['index.html','text/html']],['/app.js',['app.js','text/javascript']],['/focus.js',['focus.js','text/javascript']],['/style.css',['style.css','text/css']]])
+const assets = new Map([['/',['index.html','text/html']],['/dashboard.js',['dashboard.js','text/javascript']],['/dashboard.css',['dashboard.css','text/css']],['/app.js',['app.js','text/javascript']],['/focus.js',['focus.js','text/javascript']],['/style.css',['style.css','text/css']]])
+const pagePath=/^\/(?:dashboard|mine|report|tasks\/[1-9]\d{0,15})\/?$/
+const viewerCookie='__Host-team-board-viewer'
+const sessionSeconds=8*3600
+function withLinks(result,origin) {
+  const url=id=>origin+'/tasks/'+id
+  if(result.pending)return result
+  result.dashboardUrl=origin+'/dashboard'
+  if(result.published)result.taskUrl=url(result.id)
+  if(result.task)result.task.taskUrl=url(result.task.id)
+  for(const t of result.tasks||[])t.taskUrl=url(t.id)
+  for(const o of result.outputs||[])o.taskUrl=url(o.task)
+  return result
+}
 async function body(req) {
   check(req.headers['content-type']?.split(';')[0]==='application/json','需要 JSON',415)
   let size=0
@@ -45,15 +58,22 @@ export function service({dir=demoDir,demo=true,pilot=false,allowPrivateHttp=fals
       check(!req.headers.origin || req.headers.origin===origin,'跨站请求已拒绝',403)
       const path=req.url.split('?')[0]
       if(path==='/favicon.ico'){res.writeHead(204);res.end();return}
-      if(req.method==='GET' && assets.has(path)){
-        const [file,mime]=assets.get(path)
+      const asset=assets.get(pagePath.test(path)?'/':path)
+      if(req.method==='GET' && asset){
+        const [file,mime]=asset
         const bytes=readFileSync(join(root,'web',file))
         res.writeHead(200,{'Content-Type':mime+'; charset=utf-8'});res.end(bytes);return
       }
       if(req.method==='GET' && path==='/healthz')return send({ok:!!board.db.prepare('SELECT count(*) FROM tasks').get()})
       const auth=req.headers.authorization
-      check(auth?.startsWith('Bearer '),'需要登录',401)
-      const key=digest(auth.slice(7))
+      const secure=origin.startsWith('https://')
+      const cookie=secure&&req.headers.cookie?.split(/;\s*/).find(k=>k.startsWith(viewerCookie+'='))?.slice(viewerCookie.length+1)
+      const setViewer=(value,seconds)=>res.setHeader('Set-Cookie',viewerCookie+'='+value+'; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age='+seconds)
+      // A remembered viewer can only restore the read-only board or end that session.
+      const restore=!auth && cookie && req.headers['x-board-viewer']==='1' &&
+        ((path==='/api/board'&&req.method==='GET')||(path==='/api/logout'&&req.method==='POST'))
+      check(restore||auth?.startsWith('Bearer '),'需要登录',401)
+      const key=digest(restore?cookie:auth.slice(7))
       const member=req.headers['x-board-member']
       const valid=i=>!member||i.id===member
       if(req.method==='POST' && path==='/api/check'){
@@ -65,31 +85,36 @@ export function service({dir=demoDir,demo=true,pilot=false,allowPrivateHttp=fals
         return send({ok:true,role:who.role,demo,pilot})
       }
       if(req.method==='POST' && path==='/api/session'){
-        const {parent}=await body(req)
+        const {parent,rememberViewer}=await body(req)
         const who=identities.find(i=>valid(i)&&i.web===key)
         check(who,'成员码无效',401)
         check(!parent||parents.includes(parent),'未允许该 Harness 来源',403)
         for(const [k,s] of sessions)if(s.until<=Date.now())sessions.delete(k)
         const token=secret()
-        sessions.set(digest(token),{id:who.id,until:Date.now()+8*3600000})
+        sessions.set(digest(token),{id:who.id,until:Date.now()+sessionSeconds*1000})
+        if(secure && who.role==='viewer' && !parent && rememberViewer===true)setViewer(token,sessionSeconds)
         return send({token})
       }
       if(req.method==='POST' && path.startsWith('/agent/')){
         const who=identities.find(i=>valid(i)&&i.agent===key)
         check(who,'Agent 凭据无效',401)
-        return send(board.agent(who,path.slice(7),await body(req)))
+        return send(withLinks(board.agent(who,path.slice(7),await body(req)),origin))
       }
       const session=sessions.get(key)
       check(session && session.until>Date.now(),'登录已过期，请重新进入',401)
       const m=identities.find(i=>valid(i)&&i.id===session.id)
-      check(m,'成员配置无效',401)
+      check(m&&(!restore||m.role==='viewer'),'成员配置无效',401)
       if(req.method==='GET' && path==='/api/board'){
         const etag='"'+[epoch,day(),board.revision,m.id].join('-')+'"'
         if(req.headers['if-none-match']===etag){res.writeHead(304);res.end();return}
         res.setHeader('ETag',etag)
         return send({...board.snapshot(m),demo,pilot,parents})
       }
-      if(req.method==='POST' && path==='/api/logout'){sessions.delete(key);return send({ok:true})}
+      if(req.method==='POST' && path==='/api/logout'){
+        sessions.delete(key)
+        if(cookie && digest(cookie)===key)setViewer('',0)
+        return send({ok:true})
+      }
       if(req.method==='POST' && path==='/api/change'){
         const d=await body(req)
         return send(board.transact(()=>board.update(m,d)))

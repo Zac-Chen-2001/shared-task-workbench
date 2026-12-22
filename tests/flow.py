@@ -26,9 +26,10 @@ def submit(page):
     page.locator('#edit .primary').click()
     expect(page.locator('dialog')).not_to_be_visible()
 def standalone(user):
-    p=browser.new_page(locale='zh-CN',viewport={'width':1390,'height':950})
+    p=browser.new_context(locale='zh-CN',viewport={'width':1390,'height':950}).new_page()
     p.goto(origin+'/')
     p.locator('#code').fill(json.loads((folder/'members'/(user+'.local.json')).read_text(encoding='utf8'))['web'])
+    if pin.exists():p.locator('#remember input').check()
     click(p,'进入团队看板')
     expect(p.locator('#shell')).to_be_visible()
     return p
@@ -56,6 +57,15 @@ with sync_playwright() as w:
     viewer=standalone('viewer')
     chen=standalone('chen')
     expect(viewer.locator('#create')).to_be_hidden()
+    summary=standalone('viewer')
+    click(summary,'团队总览')
+    expect(summary.locator('[data-metric=delivered] strong')).to_have_text('0')
+    expect(summary.locator('.dash-grid')).to_contain_text('本周暂无共享产出')
+    if pin.exists():
+        assert not zhou.context.cookies(), 'Writable session must stay tab-local'
+        cookies=viewer.context.cookies()
+        assert len(cookies)==1 and cookies[0]['secure'] and cookies[0]['httpOnly'] and cookies[0]['sameSite']=='Lax'
+        assert viewer.evaluate("document.cookie")==''
     click(zhou,'＋ 录入需求')
     fill(zhou,'title','知识库引用修复')
     fill(zhou,'source','检索')
@@ -64,6 +74,19 @@ with sync_playwright() as w:
     fill(zhou,'impact','原排期需确认')
     submit(zhou)
     expect(viewer.locator('.card')).to_contain_text('知识库')
+    if pin.exists():
+        second=viewer.context.new_page()
+        second.goto(origin+'/tasks/1')
+        expect(second.locator('dialog')).to_contain_text('知识库引用修复')
+        expect(second.locator('#user')).to_contain_text('管理视角')
+        denied=second.evaluate("""async () => {
+          const headers={'X-Board-Viewer':'1','Content-Type':'application/json'}
+          const change=await fetch('/api/change',{headers,method:'POST',body:'{}'})
+          const bare=await fetch('/api/board')
+          const agent=await fetch('/agent/workbench_mine',{headers,method:'POST',body:'{}'})
+          return [change.status,bare.status,agent.status]
+        }""")
+        assert denied==[401,401,401]
     viewer.screenshot(path=folder/'viewer.png')
     (folder/'run-probe').touch()
     result=json.loads(wait_file('probe-result.json',130))
@@ -104,6 +127,9 @@ with sync_playwright() as w:
     submit(zhou)
     expect(viewer.locator('.done')).to_contain_text('已合并')
     expect(viewer.locator('.done .card')).to_contain_text('待验收')
+    expect(summary.locator('[data-metric=delivered] strong')).to_have_text('1')
+    expect(summary.locator('[data-metric=review] strong')).to_have_text('1')
+    expect(summary.locator('[data-metric=delivered]')).to_contain_text('其中已验收 0 项')
     detail(viewer)
     expect(viewer.locator('[data-act=accept]')).to_have_count(0)
     viewer.locator('.close').click()
@@ -116,7 +142,8 @@ with sync_playwright() as w:
     submit(zhou)
     expect(viewer.locator('#view')).to_contain_text('交付 1 项　·　已验收 1 项')
     expect(viewer.locator('#view')).to_contain_text('1 项需求　·　2 份产出')
-    expect(viewer.locator('#view a')).to_have_count(2)
+    expect(viewer.locator('#view a[target=_blank]')).to_have_count(2)
+    expect(viewer.locator('#view a[href="/tasks/1"]')).to_have_count(2)
     expect(viewer.locator('#view')).to_contain_text('18 / 200')
     viewer.screenshot(path=folder/'report.png')
     viewer.locator('[data-filter=chen]').click()
@@ -126,6 +153,12 @@ with sync_playwright() as w:
     viewer.set_viewport_size({'width':390,'height':844})
     assert viewer.evaluate('document.documentElement.scrollWidth<=innerWidth')
     viewer.screenshot(path=folder/'phone.png',full_page=True)
+    click(lin,'团队总览')
+    expect(lin.locator('[data-metric=delivered]')).to_contain_text('其中已验收 1 项')
+    detail(lin)
+    click(lin,'复制任务链接')
+    expect(lin.locator('#manual-link')).to_have_value(origin+'/tasks/1')
+    lin.locator('.close').click()
     click(lin,'团队看板')
     expect(lin.locator('.done')).to_contain_text('已合并')
     expect(lin.locator('.done .card')).to_contain_text('已验收')
@@ -136,10 +169,21 @@ with sync_playwright() as w:
     fill(lin,'note','需补齐长文档回归结果')
     submit(lin)
     expect(zhou.locator('.doing .card')).to_contain_text('验收退回')
+    expect(summary.locator('[data-metric=delivered] strong')).to_have_text('1')
+    expect(summary.locator('[data-metric=review] strong')).to_have_text('0')
+    expect(summary.locator('[data-metric=delivered]')).to_contain_text('其中已验收 0 项')
+    expect(summary.locator('.dash-grid')).to_contain_text('已退回')
     expect(viewer.locator('#view')).to_contain_text('已验收 0 项')
     viewer.locator('[data-filter=""]').click()
     viewer.locator('#search').fill('')
     expect(viewer.locator('#view')).to_contain_text('交付 1 项　·　已验收 0 项')
     expect(viewer.locator('#view')).to_contain_text('已退回')
+    if pin.exists():
+        second.locator('#logout').click()
+        expect(second.locator('#login')).to_be_visible()
+        expect(viewer.locator('#login')).to_be_visible()
+        assert not viewer.context.cookies(), 'Expected remembered cookie to be cleared'
+        second.reload()
+        expect(second.locator('#login')).to_be_visible()
     browser.close()
 print('PASS: assignment > private draft > confirmation > help > resume > result > acceptance > weekly report')

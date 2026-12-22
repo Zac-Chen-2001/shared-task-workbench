@@ -1,11 +1,12 @@
 import {focusLabels,inFocus} from './focus.js'
+import {dashboard,icon} from './dashboard.js'
 const $=s=>document.querySelector(s)
 const esc=v=>String(v??'').replace(/[&<>"']/g,s=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[s]))
 const unencrypted=location.protocol==='http:'&&location.hostname!=='127.0.0.1'
 if(unencrypted)$('#loginForm p').textContent='HTTP 明文试用，仅输入模拟身份的试用码，请勿输入正式凭据。'
 const embedded=parent!==window && new URLSearchParams(location.search).has('embedded')
 const labels={todo:'待开始',doing:'进行中',blocked:'阻塞中',done:'已交付'}
-const names={mine:'我的工作',team:'团队看板',report:'产出周报'}
+const names={dashboard:'团队总览',mine:'我的工作',team:'团队看板',report:'产出周报'}
 const day=t=>new Date(t+28800000).toISOString().slice(0,10)
 const stamp=t=>new Date(t+28800000).toISOString().slice(5,16).replace('T',' ')
 const date=s=>s?s.slice(5).replace('-','/'):'未排期'
@@ -31,7 +32,88 @@ const matchesId=id=>/^#\d+$/.test(q) && Number(q.slice(1))===id
 const match=t=>!q || (/^#\d+$/.test(q)?matchesId(t.id):[t.id,t.title,t.source,t.description,t.impact,t.note,t.acceptance,t.release,person(t.owner)?.name,person(t.helper)?.name,
   ...t.history.map(e=>e.note),...t.outputs.flatMap(o=>[person(o.by)?.name,...Object.values(o)])].join(' ').toLowerCase().includes(q.toLowerCase()))
 const focusFilters=[['','全部'],...Object.entries(focusLabels)]
+
+const paths={team:'/',dashboard:'/dashboard',mine:'/mine',report:'/report'}
+const pathname=()=>location.pathname.replace(/\/$/,'')||'/'
+const linkedId=()=>!embedded && /^\/tasks\/[1-9]\d*$/.test(pathname())?Number(pathname().split('/')[2]):0
+const urlFor=id=>location.origin+(id?'/tasks/'+id:paths.dashboard)
+const remember=location.protocol==='https:'&&!embedded
+const viewerSession='@viewer'
+let direct=false,metric=''
+function heading(){
+  document.title=(selected?'#'+selected.id+' '+selected.title:names[v])+' · AI 研发组'
+}
+function hideSheet(){
+  modal.close()
+  selected=null
+  direct=false
+  modal.classList.remove('standalone')
+  $('main').hidden=false
+  heading()
+}
+function visit(page,owner=''){
+  hideSheet()
+  resetFilters()
+  filter=owner
+  v=page
+  if(!embedded && pathname()!==paths[v])history.pushState(null,'',paths[v])
+  if(v==='report')setWeek()
+  render()
+  window.scrollTo(0,0)
+}
+function openTask(id){
+  if(!embedded)history.pushState({from:v},'','/tasks/'+id)
+  detail(task(id))
+}
+function closeSheet(){
+  const id=linkedId()
+  const wasDirect=direct
+  const from=history.state?.from
+  hideSheet()
+  if(id && from && !wasDirect){history.back();return}
+  if(id){history.replaceState(null,'',paths.dashboard);visit('dashboard')}
+}
+function route(first=false){
+  if(!state){if(!embedded)loginHint();return}
+  hideSheet()
+  const id=linkedId()
+  const page=embedded?'mine':id?history.state?.from||'dashboard':Object.keys(paths).find(k=>paths[k]===pathname())||'team'
+  if(page!==v)resetFilters()
+  v=page==='mine'&&!available()?'team':page
+  render()
+  if(!id)return
+  direct=first||!history.state?.from
+  modal.classList.toggle('standalone',direct)
+  $('main').hidden=direct
+  const t=task(id)
+  if(t)detail(t)
+  else sheet('任务未找到','<h2>找不到任务 #'+id+'</h2><p>请核对任务编号和工作台地址，或返回团队总览查找。</p>')
+}
+function loginHint(){
+  document.title='登录 · AI 研发组'
+  const id=linkedId()
+  $('#loginForm h2').textContent=id?'登录查看任务 #'+id:pathname()==='/dashboard'?'登录查看团队总览':'进入工作台'
+  $('#remember').hidden=!remember
+}
+async function copyUrl(b,id){
+  const url=urlFor(id)
+  try{
+    await navigator.clipboard.writeText(url)
+    const label=b.innerHTML
+    b.textContent='已复制'
+    b.disabled=true
+    setTimeout(()=>{b.innerHTML=label;b.disabled=false},1800)
+  }catch{
+    // Plain HTTP and embedded hosts may not expose the clipboard.
+    if(!id)sheet('复制总览链接','')
+    if(!$('#manual-link'))$('.sheet').insertAdjacentHTML('afterbegin','<label>请手动复制下方链接<input id="manual-link" readonly></label>')
+    const input=$('#manual-link')
+    input.value=url;input.focus();input.select()
+  }
+}
+
 function resetFilters(){
+  metric=''
   filter=focusKey=q=$('#search').value=''
   urgent=false
 }
@@ -51,7 +133,7 @@ function toast(message){
   timer=setTimeout(()=>$('#toast').hidden=true,3000)
 }
 async function api(path,payload,key=token,etag=''){
-  const res=await fetch('/api/'+path,{method:payload?'POST':'GET',headers:{Authorization:'Bearer '+key,
+  const res=await fetch('/api/'+path,{method:payload?'POST':'GET',headers:{...(key===viewerSession?{'X-Board-Viewer':'1'}:{Authorization:'Bearer '+key}),
     ...(payload?{'Content-Type':'application/json'}:{}),...(etag?{'If-None-Match':etag}:{})},body:payload?JSON.stringify(payload):undefined})
   if(res.status===304)return null
   const data=await res.json()
@@ -64,7 +146,9 @@ function loginScreen(message=''){
   v=embedded?'mine':'team'
   for(const selector of ['#user','#view','#filters','#drawer'])set(selector,'')
   if(!embedded)sessionStorage.removeItem(tokenKey)
-  modal.close();$('#login').hidden=false;$('#shell').hidden=true
+  hideSheet()
+  if(!embedded)loginHint()
+  $('#login').hidden=false;$('#shell').hidden=true
   if($('#failure'))$('#failure').textContent=message
   if(embedded)$('#loginForm').innerHTML='<h2>需要重新连接</h2><p>请切换到其他面板，再点「团队任务」。</p>'
 }
@@ -81,21 +165,27 @@ async function refresh(force=false){
     state=r.data;tag=r.etag;me=person(state.me)
     if(first){
       $('#login').hidden=true;$('#shell').hidden=false;$('#logout').hidden=embedded
-      if(!embedded)sessionStorage.setItem(tokenKey,token)
+      if(!embedded && token!==viewerSession)sessionStorage.setItem(tokenKey,token)
       set('#user',identity(me.id))
       $('#demo').textContent=state.demo?'本机模拟数据':state.pilot?'模拟团队试用':''
       $('[data-nav=mine]').hidden=!available()
-      if(!available())v='team'
       setWeek()
+      route(true)
+      return
     }
     render()
     if(modal.open && selected && (task(selected.id)?.version!==selected.version||currentDraft(selected.id)?.draft!==oldDraft)){
-      if($('#edit'))$('#problem').textContent='这项任务刚有更新。请保留你的输入，重新打开并核对后提交。'
+      if(!available()&&task(selected.id)){
+        const scroll=modal.scrollTop
+        detail(task(selected.id))
+        modal.scrollTop=scroll
+      }
+      else if($('#edit'))$('#problem').textContent='这项任务刚有更新。请保留你的输入，重新打开并核对后提交。'
       else set('#problem','有新进展。'+button('back','查看最新内容','soft'))
     }
   } catch(e){
     if(request!==seq)return
-    if(e.status===401 || !state)loginScreen(e.message)
+    if(e.status===401 || !state)loginScreen(token===viewerSession && !state && e.status===401?'':e.message)
     else{$('#sync').className='bad';$('#sync').textContent='离线 · 正在重连'}
   }
 }
@@ -106,7 +196,7 @@ function setWeek(last=false){
 }
 function card(t){
   const delivered=t.status==='done'
-  return `<button class="card" data-open="${t.id}">
+  return `<a class="card" href="/tasks/${t.id}" data-open="${t.id}">
    <div class="card-top"><span><span class="num">#${t.id}</span>　${esc(t.source||'组内需求')}${focusKey?' · '+labels[t.status]:''}</span>
    ${t.priority==='urgent'&&!delivered?tagHtml('加急','urgent'):t.priority==='low'?tagHtml('低优先级'):''}</div>
    <h3>${esc(t.title)}</h3><p>${esc(t.note||t.description||'等待补充需求信息')}</p>
@@ -115,10 +205,10 @@ function card(t){
    ${delivered?`<div class="subnote">${tagHtml(t.acceptance,t.completed?'good':'warm')}${t.release?tagHtml(t.release):''}${tagHtml(t.outputs.length+' 份产出')}</div>`:''}
    <div class="card-bottom" title="最近更新 ${stamp(t.updated)} · ${memberName(t.history[0].by)} · ${esc(t.history[0].via)}">${identity(t.owner)}
    ${delivered?`<span>${date(day(t.outputs[0].at))} 交付</span>`:`<span class="${t.due===state.today?'today':t.due&&t.due<state.today?'late':''}">${!t.due?'未排期':t.due===state.today?'今天到期':date(t.due)+(t.due<state.today?' 已逾期':' 到期')}</span>`}</div>
-  </button>`
+  </a>`
 }
 function filters(){
-  if(v==='mine')return ''
+  if(v==='mine'||v==='dashboard')return ''
   const report=v==='report'
   return `<div class="filters"><small>${report?'贡献人':'负责人'}</small>${[{id:'',name:'全组'},...people(),...(!report?[{id:'none',name:'待分配'}]:[])].map(m=>`<button data-filter="${m.id}" class="person ${filter===m.id?'active':''}">${m.id && m.id!=='none'?avatar(m.id):''}${esc(m.name)}</button>`).join('')}
    ${!report?`<button class="person end ${urgent?'active':''}" data-act="urgent">${urgent?'✓ ':''}只看加急</button>`:''}</div>`
@@ -137,7 +227,8 @@ function board(){
   }).join('')}</div>`
 }
 function row(t,subtitle,badge){
-  return `<button class="entry" data-open="${t.id}"><span class="num">#${t.id}</span><span class="body"><strong>${esc(t.title)}</strong><p>${esc(subtitle||t.note||t.description)}</p></span>${badge||statusTag(t.status)}<small>›</small></button>`
+  const link=t.id?`a href="/tasks/${t.id}"`:'button'
+  return `<${link} class="entry" data-open="${t.id}"><span class="num">#${t.id}</span><span class="body"><strong>${esc(t.title)}</strong><p>${esc(subtitle||t.note||t.description)}</p></span>${badge||statusTag(t.status)}<small>›</small></${t.id?'a':'button'}>`
 }
 function mine(){
   const list=tasks().filter(match)
@@ -171,27 +262,41 @@ function counts(rows){
 function reportText(){
   const rows=contributions()
   return [start+' 至 '+end+' 产出周报 · '+counts(rows),
-    ...rows.map(({t,o})=>[day(o.at)+'　'+person(o.by).name+' · '+o.kind+' · #'+t.id+' '+t.title+'（'+(o.acceptance||t.acceptance||labels[t.status])+'）',o.note,facts(o),o.link].filter(Boolean).join('\n'))].join('\n\n')
+    ...rows.map(({t,o})=>[day(o.at)+'　'+person(o.by).name+' · '+o.kind+' · #'+t.id+' '+t.title+'（'+(o.acceptance||t.acceptance||labels[t.status])+'）',o.note,facts(o),o.link,'任务 '+urlFor(t.id)].filter(Boolean).join('\n'))].join('\n\n')
 }
 function report(){
   const rows=contributions()
   return `<div class="range"><input type="date" aria-label="开始日期" id="start" value="${start}">至<input type="date" aria-label="结束日期" id="end" value="${end}">${button('week','本周')}${button('last','上周')}</div>
   <section class="panel"><div class="spread"><div><h3>${counts(rows)}</h3><small>按贡献日期筛选，按需求去重。已验收仅计本期交付中人工通过的需求。</small></div>${button('copy','复制周报','primary')}</div>
-  ${rows.map(({t,o})=>`<article class="report"><div class="row">${identity(o.by)}<small>${esc(o.via)}</small><small>${day(o.at)}</small>${tagHtml(o.kind,'good')}${tagHtml(o.acceptance||t.acceptance||labels[t.status])}</div><button data-open="${t.id}">#${t.id}　${esc(t.title)}　›</button>${output(o)}</article>`).join('')||empty('这个周期没有匹配的产出')}</section>`
+  ${rows.map(({t,o})=>`<article class="report"><div class="row">${identity(o.by)}<small>${esc(o.via)}</small><small>${day(o.at)}</small>${tagHtml(o.kind,'good')}${tagHtml(o.acceptance||t.acceptance||labels[t.status])}</div><a href="/tasks/${t.id}" data-open="${t.id}">#${t.id}　${esc(t.title)}　›</a>${output(o)}</article>`).join('')||empty('这个周期没有匹配的产出')}</section>`
+}
+function overview(){
+  return dashboard(state,metric,{day,stamp,date,esc,memberName,identity,tagHtml,empty,card,people,labels})
 }
 function render(){
-  $('#create').hidden=!available()||v==='report'
-  document.querySelectorAll('[data-nav]').forEach(b=>b.classList.toggle('active',b.dataset.nav===v))
+  heading()
+  $('#share').hidden=v!=='dashboard'
+  $('.search').hidden=v==='dashboard'
+  $('#create').hidden=!available()||v==='report'||v==='dashboard'
+  document.querySelectorAll('nav [data-nav]').forEach(b=>b.classList.toggle('active',b.dataset.nav===v))
   $('#title').textContent=names[v]
   $('#date').textContent=state.today.replaceAll('-',' / ')+'　星期'+'日一二三四五六'[new Date(state.today).getUTCDay()]+(unencrypted?'　·　HTTP 明文，仅限模拟数据':state.demo||state.pilot?'　·　模拟团队':'')
   set('#filters',filters())
-  set('#view',({team:board,mine,report})[v]())
+  set('#view',({dashboard:overview,team:board,mine,report})[v]())
 }
 
 function sheet(title,content,t=null){
   selected=t
-  set('#drawer',`<div class="sheet-head spread"><strong>${title}</strong>${button('close','×','close')}</div><div class="sheet">${content}<p id="problem" role="alert"></p></div>`)
-  if(!modal.open)modal.showModal()
+  heading()
+  const share=t?button('copy-task',icon('link')+'复制任务链接','secondary copy-url'):''
+  set('#drawer',`<div class="sheet-head spread"><strong>${title}</strong><div class="row">${share}<button class="close" data-act="close" aria-label="${direct?'团队总览':'关闭'}">${direct?'返回总览':'×'}</button></div></div><div class="sheet">${content}<p id="problem" role="alert"></p></div>`)
+  if(!modal.open){
+    if(direct){
+      modal.show()
+      document.activeElement?.blur()
+      window.scrollTo(0,0)
+    }else modal.showModal()
+  }
   modal.scrollTop=0
 }
 function detail(t){
@@ -264,11 +369,16 @@ async function change(data,stay=false){
   busy=true
   try {
     const r=await api('change',{...data,...(selected?{id:selected.id,version:selected.version}:{})})
-    modal.close()
+    const reopen=stay||direct
+    if(reopen)modal.close()
+    else closeSheet()
     if(data.action==='create'){resetFilters()}
     await refresh(true)
     if(!state)return
-    if(stay && task(r.data.id))detail(task(r.data.id))
+    if(reopen && task(r.data.id)){
+      if(!embedded && !linkedId())openTask(r.data.id)
+      else detail(task(r.data.id))
+    }else if(reopen)closeSheet()
     if($('#sync').classList.contains('bad')){toast('已保存，正在重新连接看板');return}
     toast(data.action==='discard'?'草稿已丢弃':data.action==='authorize'?'授权已更新':'已保存，团队看板已更新')
   }catch(e){
@@ -280,28 +390,36 @@ async function change(data,stay=false){
   finally{busy=false}
 }
 document.addEventListener('click',async e=>{
-  const b=e.target.closest('button')
-  if(!b || busy)return
+  const b=e.target.closest('button,a[data-open]')
+  if(!b)return
+  if(b.matches('a')){
+    if(e.ctrlKey||e.metaKey||e.shiftKey||e.altKey)return
+    e.preventDefault()
+  }
+  if(busy)return
   if(b.id==='logout'){try{await api('logout',{})}finally{loginScreen()}return}
   if(b.id==='create'||b.dataset.act==='create'){edit('create',null);return}
-  if(b.dataset.nav){v=b.dataset.nav;resetFilters();render();return}
+  if(b.dataset.nav||b.dataset.jump){visit(b.dataset.nav||b.dataset.jump);return}
+  if(b.dataset.owner){visit('team',b.dataset.owner);return}
+  if(b.dataset.metric!==undefined){metric=metric===b.dataset.metric?'':b.dataset.metric;render();return}
   if(b.dataset.focus!==undefined){focusKey=b.dataset.focus;render();return}
   if(b.dataset.filter!==undefined){filter=b.dataset.filter;render();return}
   if(b.dataset.open){
     if(b.dataset.open==='0'){const d=currentDraft(0);modal.dataset.draft=d.draft;sheet('录入需求',preview(d));return}
-    detail(task(b.dataset.open));return
+    openTask(b.dataset.open);return
   }
   const a=b.dataset.act
   if(!a)return
   if(a==='reset'){resetFilters();render();return}
   if(a==='urgent'){urgent=!urgent;render();return}
+  if(a==='copy-dashboard'||a==='copy-task'){await copyUrl(b,a==='copy-task'?selected.id:0);return}
   if(a==='copy'){
     try{await navigator.clipboard.writeText(reportText());toast('已复制当前筛选范围的周报')}
     catch{sheet('复制周报',`<textarea readonly rows="15">${esc(reportText())}</textarea>`);$('dialog textarea').select()}
     return
   }
   if(a==='week'||a==='last'){setWeek(a==='last');render();return}
-  if(a==='close'||(a==='back'&&!selected)){modal.close();return}
+  if(a==='close'||(a==='back'&&!selected)){closeSheet();return}
   if(a==='back'){detail(task(selected.id));return}
   if(a==='authorize'){await change({action:a,allowed:!selected.allowed},true);return}
   if(a==='claim'){await change({action:'assign',owner:me.id},true);return}
@@ -322,10 +440,13 @@ modal.addEventListener('submit',e=>{
   e.preventDefault()
   change({action:e.target.dataset.kind,...Object.fromEntries(new FormData(e.target))})
 })
+modal.addEventListener('cancel',e=>{e.preventDefault();if(!busy)closeSheet()})
+window.addEventListener('popstate',()=>{if(!embedded)route()})
+$('#share').insertAdjacentHTML('afterbegin',icon('link'))
 $('#loginForm').onsubmit=async e=>{
   e.preventDefault()
   const code=$('#code').value.trim();$('#code').value=''
-  try{token=(await api('session',{},code)).data.token;await refresh(true)}catch(e){loginScreen(e.message)}
+  try{token=(await api('session',{rememberViewer:remember&&$('#remember input').checked},code)).data.token;await refresh(true)}catch(e){loginScreen(e.message)}
 }
 if(embedded){
   window.addEventListener('message',e=>{
@@ -333,7 +454,7 @@ if(embedded){
   })
 }else{
   if(window.opener && location.hash==='#local-demo' && location.origin==='http://127.0.0.1:4317'){
-    history.replaceState(null,'','/')
+    history.replaceState(null,'',location.pathname)
     sessionStorage.removeItem(tokenKey)
     window.addEventListener('message',async event=>{
       if(event.source!==window.opener || event.origin!=='null' || event.data?.type!=='local-demo')return
@@ -345,7 +466,7 @@ if(embedded){
     })
     window.opener.postMessage('board-ready','*')
   }
-  token=sessionStorage.getItem(tokenKey)
+  token=sessionStorage.getItem(tokenKey)||(remember?viewerSession:'')
   if(token)refresh(true)
   else loginScreen()
 }
